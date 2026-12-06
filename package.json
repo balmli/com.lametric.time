@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Lametric Time app for Athom Homey",
   "main": "app.js",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "run": "homey app run",
     "test": "echo \"Error: no test specified\" && exit 1"
