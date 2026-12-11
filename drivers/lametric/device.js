@@ -3,6 +3,8 @@
 const { OAuth2Device } = require('homey-oauth2app');
 const LametricClient = require('../../lib/LametricClient');
 
+const IP_REFRESH_INTERVAL = 60 * 60 * 1000;
+
 module.exports = class LametricDevice extends OAuth2Device {
 
     async onOAuth2Init() {
@@ -92,8 +94,8 @@ module.exports = class LametricDevice extends OAuth2Device {
         try {
             this.clearFetchTimeout();
             if (this.fetchDeviceState) {
-                const apiVersion = await this.getClient().apiVersion();
-                const deviceState = await this.getClient().deviceState();
+                await this.getClient().apiVersion();
+                await this.getClient().deviceState();
                 this.fetchDeviceState = false;
             }
             const volumeState = await this.getClient().getAudioState();
@@ -101,10 +103,53 @@ module.exports = class LametricDevice extends OAuth2Device {
             const range = volumeState.volume_range.max - volumeState.volume_range.min;
             const volume = volumeState.volume / range;
             this.setCapabilityValue('volume_set', volume).catch(err => this.log('setting volume_set failed', err));
+            await this._setAvailable();
         } catch (err) {
-            this.log('fetchState error', err);
+            this.log('fetchState error', err.message || err);
+            if (LametricClient.isConnectionError(err)) {
+                await this._setUnavailable(err);
+                await this._refreshIpAddress();
+            }
         } finally {
             this.addFetchTimeout();
+        }
+    }
+
+    async _setAvailable() {
+        if (!this.getAvailable()) {
+            await this.setAvailable().catch(err => this.log('setAvailable failed', err));
+        }
+    }
+
+    async _setUnavailable(err) {
+        if (this.getAvailable()) {
+            await this.setUnavailable(err.message).catch(err => this.log('setUnavailable failed', err));
+        }
+    }
+
+    /**
+     * The IP address comes from the LaMetric cloud when the device is added. If the clock
+     * gets a new address from DHCP, look it up again (at most once an hour).
+     */
+    async _refreshIpAddress() {
+        const now = Date.now();
+        if (this._lastIpRefresh && now - this._lastIpRefresh < IP_REFRESH_INTERVAL) {
+            return;
+        }
+        this._lastIpRefresh = now;
+        try {
+            const devices = await this.oAuth2Client.getDevices();
+            const { id } = this.getData();
+            const device = Array.isArray(devices) ? devices.find(d => d.id === id) : undefined;
+            const ip = device && device.ipv4_internal;
+            if (ip && ip !== this.getSetting('ip_address')) {
+                this.log(`IP address changed from ${this.getSetting('ip_address')} to ${ip}`);
+                await this.setSettings({ ip_address: ip });
+                delete this.lametricClient;
+                this.fetchDeviceState = true;
+            }
+        } catch (err) {
+            this.log('Refreshing IP address failed', err.message || err);
         }
     }
 
@@ -114,7 +159,7 @@ module.exports = class LametricDevice extends OAuth2Device {
             if (this._volumeState) {
                 const range = this._volumeState.volume_range.max - this._volumeState.volume_range.min;
                 const volume = Math.max(Math.min(value * range, this._volumeState.volume_limit.max), this._volumeState.volume_limit.min);
-                this.getClient().updateAudioState({ volume });
+                await this.getClient().updateAudioState({ volume });
             }
         } finally {
             this.addFetchTimeout();

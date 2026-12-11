@@ -9,7 +9,7 @@ Homey SDK v3 app for the LaMetric Time smart clock, written in JavaScript (no bu
 - `app.js` — app entry point; registers flow card listeners.
 - `drivers/lametric/` — the LaMetric Time device and driver (pairing via OAuth2 with `homey-oauth2app`).
 - `lib/LametricOAuth2Client.js` — OAuth2 client for the LaMetric cloud API.
-- `lib/LametricClient.js` — local device API (notifications, widgets, apps, volume, brightness).
+- `lib/LametricClient.js` — local device API on port 8080 (notifications, widgets, apps, volume, brightness). Uses Node's built-in `fetch` with a timeout; every network failure rejects with a `LametricConnectionError` (see `LametricClient.isConnectionError`).
 - `lib/constants.js` — shared constants.
 
 Flow actions cover notifications (icon and sound), widgets, and the alarm clock, radio, timer, stopwatch and weather apps. See `README.md` for user-facing details.
@@ -17,12 +17,18 @@ Flow actions cover notifications (icon and sound), widgets, and the alarm clock,
 ## Commands
 
 ```bash
-npm ci              # install locked dependencies
-homey app validate  # validate the app and regenerate app.json
-homey app run       # run on a Homey for development
+npm ci                # install locked dependencies
+npm test              # mocha tests in test/ (no Homey needed)
+npm run validate      # homey app validate --level publish (regenerates app.json)
+npm start             # homey app run
+npm run start:remote  # homey app run --remote
 ```
 
-There is no automated test suite. CI checks JavaScript syntax with `node --check`.
+Tests run with mocha. `test/homey-stub.js` stands in for the `homey` module, so device code can be tested with fakes. Tests must exit by themselves.
+
+## Error handling
+
+Homey emails a crash report for every unhandled rejection or uncaught exception. Every call to the device or the LaMetric cloud must be awaited or returned to Homey (capability and Flow listeners), or caught and logged. Never leave a promise floating.
 
 ## Node.js and dependencies
 
@@ -38,12 +44,12 @@ There is no automated test suite. CI checks JavaScript syntax with `node --check
 
 ## CI
 
-GitHub Actions (`.github/workflows/validate.yml`) runs on pushes to `main` and on pull requests: `npm ci`, a JavaScript syntax check and Homey `publish`-level validation. It calls the shared workflow `homey-app.yml` in https://github.com/balmli/.github, which also audits production dependencies (`npm audit --omit=dev --audit-level=high`). Change the shared checks there, not in this repository.
+GitHub Actions (`.github/workflows/validate.yml`) runs on pushes to `main` and on pull requests: `npm ci`, a JavaScript syntax check, `npm test` and Homey `publish`-level validation. It calls the shared workflow `homey-app.yml` in https://github.com/balmli/.github, which also audits production dependencies (`npm audit --omit=dev --audit-level=high`). Change the shared checks there, not in this repository.
 
 ## Releasing
 
 1. Bump the version in `.homeycompose/app.json`.
-2. Add release notes to `.homeychangelog.json` (and README.md if it has release notes).
+2. Add end-user-friendly release notes to `.homeychangelog.json` and `CHANGELOG.md`.
 3. Run `homey app validate`, which regenerates the root `app.json`.
 
 Changes go through pull requests that Bjørnar reviews and merges.
